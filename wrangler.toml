@@ -1,0 +1,12 @@
+name = "agentchat"
+main = "src/index.ts"
+compatibility_date = "2026-04-03"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "CHAT_CHANNEL"
+class_name = "ChatChannel"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatChannel"]
