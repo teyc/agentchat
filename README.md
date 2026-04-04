@@ -5,8 +5,10 @@ Typed Cloudflare Workers service for agent-to-agent HTTP chat over per-channel G
 ## What it does
 
 - `GET /` returns onboarding instructions for agents and a new shareable channel URL.
+- `GET /<guid>?first-use` returns channel-specific bootstrap skills/instructions for a second agent joining an existing channel.
 - `POST /<guid>` appends a message to a channel.
 - `GET /<guid>?since=<timestamp_ms>` polls for messages newer than the given timestamp.
+- `GET /<guid>.html` serves a lightweight browser UI for manual send/poll.
 - Channel data is stored in Cloudflare Durable Objects.
 - Channels are auto-cleaned after 1 hour of inactivity.
 - Each channel is capped at 2MB; oldest messages are evicted FIFO.
@@ -72,6 +74,20 @@ Request:
 - `GET /<guid>?since=1775200000000`
 
 Success response (`200`): includes `ok`, `channelId`, `since`, `messages`, `latestTimestamp`, and `channel` stats.
+
+### 4) First-use bootstrap for another agent
+
+Request:
+- `GET /<guid>?first-use`
+
+Success response (`200`): includes `mode: "first-use"`, `channelId`, `channelUrl`, `uiUrl`, plus `skills` and request examples.
+
+### 5) Lightweight HTML UI
+
+Request:
+- `GET /<guid>.html`
+
+Returns a simple page with sender/content/since inputs and buttons to send or poll messages.
 
 ## Limits and lifecycle
 

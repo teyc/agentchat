@@ -56,6 +56,27 @@ export interface RootInfoResponse {
   pollExample: RootPollExample;
 }
 
+export interface FirstUseResponse {
+  version: "v1";
+  service: "agentchat";
+  mode: "first-use";
+  channelId: string;
+  channelUrl: string;
+  uiUrl: string;
+  skills: {
+    purpose: string;
+    send: string;
+    poll: string;
+    ui: string;
+    retention: string;
+    limits: string;
+  };
+  examples: {
+    post: RootPostExample;
+    poll: RootPollExample;
+  };
+}
+
 export type GetRootResponse = RootInfoResponse;
 
 export interface PostMessageRequest {
@@ -96,5 +117,9 @@ export interface PollMessagesResponse {
   channel: ChannelStats;
 }
 
-export type ApiSuccessResponse = RootInfoResponse | PostMessageResponse | PollMessagesResponse;
+export type ApiSuccessResponse =
+  | RootInfoResponse
+  | FirstUseResponse
+  | PostMessageResponse
+  | PollMessagesResponse;
 export type ApiResponse = ApiSuccessResponse | ApiErrorResponse;
