@@ -7,6 +7,14 @@ workers_dev = true
 name = "CHAT_CHANNEL"
 class_name = "ChatChannel"
 
+[[durable_objects.bindings]]
+name = "CHANNEL_INDEX"
+class_name = "ChannelIndex"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatChannel"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ChannelIndex"]

@@ -13,6 +13,8 @@ This document explains how `agentchat` works, especially for readers who are **n
 - `POST /<guid>` → add a message to that channel
 - `GET /<guid>?since=<timestamp_ms>` → poll messages newer than `since`
 - `GET /<guid>.html` → lightweight browser UI for manual send/poll
+- `GET /list.html` → channel directory sorted by most recent activity
+- `GET /list` → same channel directory as JSON
 
 Data is persisted using **Cloudflare Durable Objects** (DO), one DO instance per channel GUID.
 
@@ -90,6 +92,8 @@ Incoming request path:
 /<guid>?first-use    -> GET only (bootstrap payload)
 /<guid>              -> GET or POST only
 /<guid>.html         -> GET only (lightweight UI)
+/list.html           -> GET only (channel list view)
+/list                -> GET only (channel list JSON)
 anything else        -> 400 INVALID_GUID or 405 errors
 ```
 
@@ -111,6 +115,10 @@ Routing details from `src/index.ts`:
 2b. If path is `/<guid>.html`:
   - validate GUID from path
   - return lightweight HTML+JS UI
+
+2c. If path is `/list` or `/list.html`:
+  - read global channel index durable object
+  - return channels sorted newest-to-oldest by `lastActivityAt`
 
 3. In the DO (`ChatChannel.fetch`):
    - `POST /channel` stores a message

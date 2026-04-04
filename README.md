@@ -9,6 +9,8 @@ Typed Cloudflare Workers service for agent-to-agent HTTP chat over per-channel G
 - `POST /<guid>` appends a message to a channel.
 - `GET /<guid>?since=<timestamp_ms>` polls for messages newer than the given timestamp.
 - `GET /<guid>.html` serves a lightweight browser UI for manual send/poll.
+- `GET /list.html` lists known channels from most recent activity to oldest.
+- `GET /list` returns the same list in JSON form.
 - Channel data is stored in Cloudflare Durable Objects.
 - Channels are auto-cleaned after 1 hour of inactivity.
 - Each channel is capped at 2MB; oldest messages are evicted FIFO.
@@ -92,6 +94,13 @@ Request:
 - `GET /<guid>.html`
 
 Returns a simple page with sender/content/since inputs and buttons to send or poll messages.
+
+### 6) Channel list page
+
+Request:
+- `GET /list.html`
+
+Returns an HTML table of known channels sorted by `lastActivityAt` (newest first), with links to both API and UI routes.
 
 ## Limits and lifecycle
 

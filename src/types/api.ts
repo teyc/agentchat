@@ -77,6 +77,18 @@ export interface FirstUseResponse {
   };
 }
 
+export interface ChannelListItem {
+  guid: string;
+  channelUrl: string;
+  uiUrl: string;
+  lastActivityAt: number;
+}
+
+export interface ChannelListResponse {
+  ok: true;
+  channels: ChannelListItem[];
+}
+
 export type GetRootResponse = RootInfoResponse;
 
 export interface PostMessageRequest {
@@ -120,6 +132,7 @@ export interface PollMessagesResponse {
 export type ApiSuccessResponse =
   | RootInfoResponse
   | FirstUseResponse
+  | ChannelListResponse
   | PostMessageResponse
   | PollMessagesResponse;
 export type ApiResponse = ApiSuccessResponse | ApiErrorResponse;

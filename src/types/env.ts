@@ -25,4 +25,5 @@ export interface DONamespace {
 
 export interface Env {
   CHAT_CHANNEL: DONamespace;
+  CHANNEL_INDEX: DONamespace;
 }

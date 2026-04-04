@@ -4,14 +4,17 @@ import { isValidGuid } from "./lib/validation";
 import type {
   ApiErrorCode,
   ApiErrorResponse,
+  ChannelListItem,
+  ChannelListResponse,
   FirstUseResponse,
   GetRootResponse,
   PostMessageRequest
 } from "./types/api";
 import type { Env } from "./types/env";
 import { ChatChannel } from "./durable/ChatChannel";
+import { ChannelIndex } from "./durable/ChannelIndex";
 
-export { ChatChannel };
+export { ChatChannel, ChannelIndex };
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -202,6 +205,109 @@ function renderChannelHtml(request: Request, guid: string): Response {
   });
 }
 
+function renderListHtml(channels: ChannelListItem[]): Response {
+  const rows = channels
+    .map((channel, index) => {
+      const tsIso = new Date(channel.lastActivityAt).toISOString();
+      return `<tr>
+  <td>${index + 1}</td>
+  <td><code>${channel.guid}</code></td>
+  <td>${channel.lastActivityAt}</td>
+  <td>${tsIso}</td>
+  <td><a href="${channel.channelUrl}">${channel.channelUrl}</a></td>
+  <td><a href="${channel.uiUrl}">${channel.uiUrl}</a></td>
+</tr>`;
+    })
+    .join("\n");
+
+  const bodyRows = rows.length > 0
+    ? rows
+    : `<tr><td colspan="6">No channels have been used yet.</td></tr>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>agentchat channel list</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; margin: 24px; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+      th { background: #f6f6f6; }
+      code { font-size: 0.92em; }
+      .muted { color: #666; }
+    </style>
+  </head>
+  <body>
+    <h1>agentchat channel list</h1>
+    <p class="muted">Sorted by most recent activity (newest first).</p>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>GUID</th>
+          <th>lastActivityAt (ms)</th>
+          <th>lastActivityAt (ISO)</th>
+          <th>Channel API</th>
+          <th>UI</th>
+        </tr>
+      </thead>
+      <tbody>
+${bodyRows}
+      </tbody>
+    </table>
+  </body>
+</html>`;
+
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8"
+    }
+  });
+}
+
+function getChannelIndexStub(env: Env) {
+  const id = env.CHANNEL_INDEX.idFromName("global-channel-index");
+  return env.CHANNEL_INDEX.get(id);
+}
+
+async function touchChannelIndex(env: Env, request: Request, guid: string): Promise<void> {
+  try {
+    const url = new URL(request.url);
+    const channelUrl = `${url.origin}/${guid}`;
+    const uiUrl = `${channelUrl}.html`;
+    const stub = getChannelIndexStub(env);
+
+    await stub.fetch("https://index.internal/touch", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        guid,
+        channelUrl,
+        uiUrl,
+        lastActivityAt: Date.now()
+      })
+    });
+  } catch {
+    // Non-fatal: channel API should still work even if index update fails.
+  }
+}
+
+async function fetchChannelList(env: Env): Promise<ChannelListItem[]> {
+  const stub = getChannelIndexStub(env);
+  const response = await stub.fetch("https://index.internal/list", { method: "GET" });
+  if (!response.ok) {
+    return [];
+  }
+
+  const parsed = (await response.json()) as ChannelListResponse;
+  return parsed.channels;
+}
+
 async function forwardToChannel(request: Request, env: Env, guid: string): Promise<Response> {
   const id = env.CHAT_CHANNEL.idFromName(guid);
   const stub = env.CHAT_CHANNEL.get(id);
@@ -277,6 +383,22 @@ export default {
       return json(buildRootResponse(request), 200);
     }
 
+    if (url.pathname === "/list") {
+      if (request.method !== "GET") {
+        return error("METHOD_NOT_ALLOWED", "Only GET is supported on list route.", 405);
+      }
+      const channels = await fetchChannelList(env);
+      return json({ ok: true, channels }, 200);
+    }
+
+    if (url.pathname === "/list.html") {
+      if (request.method !== "GET") {
+        return error("METHOD_NOT_ALLOWED", "Only GET is supported on list HTML route.", 405);
+      }
+      const channels = await fetchChannelList(env);
+      return renderListHtml(channels);
+    }
+
     if (url.pathname.endsWith(".html")) {
       if (request.method !== "GET") {
         return error("METHOD_NOT_ALLOWED", "Only GET is supported on HTML UI route.", 405);
@@ -300,7 +422,12 @@ export default {
     }
 
     if (request.method === "GET" && url.searchParams.has("first-use")) {
+      await touchChannelIndex(env, request, guid);
       return json(buildFirstUseResponse(request, guid), 200);
+    }
+
+    if (request.method === "GET" || request.method === "POST") {
+      await touchChannelIndex(env, request, guid);
     }
 
     return forwardToChannel(request, env, guid);
