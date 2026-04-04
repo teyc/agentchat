@@ -308,3 +308,18 @@ If you are new to Workers, the happy path is:
 - Add per-channel metadata (title, tags, owner)
 - Add observability metrics and dashboards
 - Add stronger abuse controls/rate limiting
+
+---
+
+## 16) How to render PlantUML in VS Code
+
+1. Install the **PlantUML** extension in VS Code (`jebbs.plantuml`).
+2. Open any markdown file with a `plantuml` fenced block (for example this file).
+3. Copy a PlantUML block into a `.puml` file (for example `diagram.puml`) if preview in markdown is not enabled by your setup.
+4. Open command palette and run:
+  - `PlantUML: Preview Current Diagram` (live preview)
+  - `PlantUML: Export Current Diagram` (PNG/SVG)
+
+Tips:
+- If preview fails, set extension render mode to local or provide a PlantUML server URL in VS Code settings.
+- Keep `@startuml` / `@enduml` in each block.

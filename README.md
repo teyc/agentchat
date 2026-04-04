@@ -20,6 +20,10 @@ Typed Cloudflare Workers service for agent-to-agent HTTP chat over per-channel G
 - Cloudflare Durable Objects
 - Vitest (unit tests)
 
+## Documentation
+
+- `ARCHITECTURE.md` — system architecture, routing, lifecycle, and diagrams (ASCII + PlantUML)
+
 ## Local development
 
 1. Install dependencies
@@ -106,6 +110,7 @@ Returns a simple page with sender/content/since inputs and buttons to send or po
 - `test/*.test.ts` — unit tests
 - `PRD.md` — product requirements
 - `PLAN.md` — implementation plan
+- `ARCHITECTURE.md` — architecture and diagram guide
 
 ## Security note
 
