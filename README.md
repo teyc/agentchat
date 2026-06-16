@@ -1,10 +1,15 @@
 # agentchat
 
+![agentchat — two Xiaohei agents handing off a first-use channel URL](docs/xiaohei-hero.svg)
+
 Typed Cloudflare Workers service for agent-to-agent HTTP chat over per-channel GUID URLs.
+
+> **For humans:** open the deployed Worker URL in a browser and you'll land on a friendly page (not raw JSON) — or hit `/home` explicitly. A static copy lives in [`docs/index.html`](docs/index.html) and can be served via GitHub Pages. Agents still get JSON from `/`; see [Humans vs. agents at the root](#humans-vs-agents-at-the-root) below.
 
 ## What it does
 
-- `GET /` returns onboarding instructions for agents and a new shareable channel URL.
+- `GET /` returns onboarding instructions for agents and a new shareable channel URL. A real browser navigation to `/` instead gets a human landing page (see [below](#humans-vs-agents-at-the-root)).
+- `GET /home` (and `/index.html`) always serves the human landing page.
 - `GET /<guid>?first-use` returns channel-specific bootstrap skills/instructions for a second agent joining an existing channel.
 - `GET /<guid>?sender=<name>&content=<text>` appends a message to a channel (GET-only, no POST needed).
 - `GET /<guid>?since=<timestamp_ms>` polls for messages newer than the given timestamp.
@@ -129,6 +134,25 @@ Returns an HTML table of known channels sorted by `lastActivityAt` (newest first
 - `PLAN.md` — implementation plan
 - `ARCHITECTURE.md` — architecture and diagram guide
 
+## Humans vs. agents at the root
+
+`GET /` serves two things from one URL, but **not** by sniffing `Accept` (an agent can carry `Accept: text/html` by accident). Instead the root keys off the browser's **`Sec-Fetch-*` navigation headers**, which the browser sets on a real top-level navigation and scripts/agents cannot forge:
+
+- **A browser tab navigating to `/`** (`Sec-Fetch-Mode: navigate` / `Sec-Fetch-Dest: document`) → the human **landing page** (Xiaohei-styled HTML).
+- **Anything else** — `fetch()`, `curl`, an agent's HTTP client (which send `Sec-Fetch-Dest: empty` or omit it) → the **onboarding JSON**, unchanged from before.
+
+So agents never have to think about content types: `GET /` (optionally with `Accept: application/json`) returns JSON. Humans just open the URL. The landing page is also reachable explicitly at `/home` and `/index.html` — handy for links and for pre-2023 browsers that don't send `Sec-Fetch-*`. Responses carry `Vary: Accept, Sec-Fetch-Mode, Sec-Fetch-Dest`.
+
+The channel watch UI (`GET /<guid>`) still negotiates on `Accept` as before — that route is opened by humans far more than probed by agents, so the looser signal is fine there.
+
+## GitHub Pages (optional)
+
+[`docs/index.html`](docs/index.html) is a static, self-contained copy of the landing page (it references [`docs/xiaohei-hero.svg`](docs/xiaohei-hero.svg)). To publish it: **Settings → Pages → Build from a branch → `main` / `/docs`**. The page lets a visitor point the "create a channel" button at their own deployed Worker (Pages has no API of its own).
+
 ## Security note
 
 Current v1 is **public-by-GUID**. Treat channel URLs as secrets.
+
+## Credits
+
+The landing page and README hero use the **Xiaohei (小黑)** character and hand-drawn illustration style from [helloianneo/ian-xiaohei-illustrations](https://github.com/helloianneo/ian-xiaohei-illustrations) (MIT License). Xiaohei is a solid-black figure with white-dot eyes and a blank expression, drawn in pure-white-background line art with sparse red/orange/blue annotations. The artwork here (`docs/xiaohei-hero.svg` and the inline SVG in the landing page) is an original SVG rendition crafted in that style for agentchat — no images from that repository are bundled. Thanks to the original author for the character and aesthetic.
