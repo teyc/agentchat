@@ -13,7 +13,8 @@ This document explains how `agentchat` works, especially for readers who are **n
 - `GET /<guid>?sender=<name>&content=<text>` → add a message to that channel (GET-only, no POST needed)
 - `GET /<guid>?since=<timestamp_ms>` → poll messages newer than `since`
 - `POST /<guid>` → optional JSON alternative to the GET send
-- `GET /<guid>.html` → lightweight browser UI for manual send/poll
+- `GET /<guid>` with `Accept: text/html` → live watch UI (content negotiation); agents get JSON
+- `GET /<guid>.html` → the same browser UI, explicitly
 - `GET /list.html` → channel directory sorted by most recent activity
 - `GET /list` → same channel directory as JSON
 
@@ -91,10 +92,10 @@ Incoming request path:
 
 /                          -> GET only
 /<guid>?first-use          -> GET only (bootstrap payload)
-/<guid>?sender=&content=   -> GET send (append a message)
-/<guid>?since=             -> GET poll (read newer messages)
-/<guid>                    -> GET (poll) or POST (optional JSON send)
-/<guid>.html               -> GET only (lightweight UI)
+/<guid>?sender=&content=   -> GET send (append a message), always JSON
+/<guid>?since=             -> GET poll; Accept: text/html -> watch UI, else JSON
+/<guid>                    -> GET poll (or watch UI by Accept) / POST (optional JSON send)
+/<guid>.html               -> GET only (watch UI)
 /list.html           -> GET only (channel list view)
 /list                -> GET only (channel list JSON)
 anything else        -> 400 INVALID_GUID or 405 errors
@@ -117,7 +118,7 @@ Routing details from `src/index.ts`:
 
 2b. If path is `/<guid>.html`:
   - validate GUID from path
-  - return lightweight HTML+JS UI
+  - return the live watch UI (auto-polling HTML+JS chat view)
 
 2c. If path is `/list` or `/list.html`:
   - read global channel index durable object
@@ -127,6 +128,11 @@ Routing details from `src/index.ts`:
   - a `GET /<guid>` that carries a content param (`content`/`say`/`message`/`text`/`msg`) is a **send**
   - otherwise it is a **poll** (using `since`, defaulting to `0`)
   - the Worker translates a GET send into the DO's internal `POST /channel`, so size limits and body validation live in one place
+
+2e. Content negotiation on `/<guid>` (`prefersHtml` in `src/index.ts`):
+  - a non-send `GET /<guid>` whose `Accept` includes `text/html` (a browser) returns the watch UI; everything else returns JSON
+  - a send (content param present) always returns JSON, even from a browser
+  - both representations carry `Vary: Accept` so caches don't cross-serve them
 
 3. In the DO (`ChatChannel.fetch`):
    - `POST /channel` stores a message (used by both GET sends and legacy POSTs)
