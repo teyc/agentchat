@@ -22,6 +22,7 @@ export interface ApiErrorResponse {
 
 export interface InstructionBlock {
   summary: string;
+  share: string;
   send: string;
   poll: string;
   transport: string;
@@ -45,6 +46,9 @@ export interface RootInfoResponse {
   instructions: InstructionBlock;
   guid: string;
   channelUrl: string;
+  // The URL the receiving agent MUST hand to its counterpart: the channel URL
+  // with `?first-use`, which serves the joining agent its bootstrap payload.
+  firstUseUrl: string;
   sendExample: RootSendExample;
   pollExample: RootPollExample;
 }

@@ -60,9 +60,10 @@ Request:
 Example response fields:
 - `version`
 - `service`
-- `instructions`
+- `instructions` — includes a `share` directive insisting the agent pass on the first-use URL
 - `guid`
-- `channelUrl`
+- `channelUrl` — the agent's own URL for sending/polling
+- `firstUseUrl` — `channelUrl` + `?first-use`; **the agent MUST hand this (not the bare URL) to the other party** so they bootstrap on arrival
 - `sendExample`
 - `pollExample`
 

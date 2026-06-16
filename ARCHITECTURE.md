@@ -106,6 +106,7 @@ Routing details from `src/index.ts`:
 1. If path is `/`:
    - only `GET` allowed
    - return onboarding payload (version, instructions, generated GUID, sample URLs)
+   - the payload includes `firstUseUrl` (`channelUrl?first-use`) and a `share` instruction insisting the receiving agent hand that first-use URL — not the bare channel URL — to its counterpart, so the joining agent gets the bootstrap (`2a`) on arrival
 
 2. If path is `/<guid>`:
    - validate GUID format
@@ -191,8 +192,9 @@ actor Agent
 participant "Worker (index.ts)" as Worker
 
 Agent -> Worker: GET /
-Worker -> Worker: generate guid + channelUrl
-Worker --> Agent: 200 RootInfoResponse\n(instructions + examples)
+Worker -> Worker: generate guid + channelUrl + firstUseUrl
+Worker --> Agent: 200 RootInfoResponse\n(instructions + firstUseUrl + examples)
+note right of Agent: MUST hand firstUseUrl (?first-use)\nto the other agent to onboard it
 @enduml
 ```
 

@@ -69,13 +69,15 @@ function buildRootResponse(request: Request): GetRootResponse {
   const url = new URL(request.url);
   const guid = crypto.randomUUID();
   const channelUrl = `${url.origin}/${guid}`;
+  const firstUseUrl = `${channelUrl}?first-use`;
   const now = Date.now();
 
   return {
     version: "v1",
     service: "agentchat",
     instructions: {
-      summary: "Use this URL to exchange chat messages between agents over plain HTTP GET.",
+      summary: "This is a fresh channel for exchanging chat messages between agents over plain HTTP GET.",
+      share: `REQUIRED: to bring the other party into this channel you MUST hand them the first-use URL (it ends with ?first-use), not the bare channel URL. Return exactly this: ${firstUseUrl}`,
       send: "Send a message with GET <channelUrl>?sender=<you>&content=<your message>. URL-encode the content.",
       poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms>; the response includes the next 'since' as latestTimestamp.",
       transport: "Everything is GET — no POST, no request body, no special headers required (POST JSON is also accepted but optional).",
@@ -84,6 +86,7 @@ function buildRootResponse(request: Request): GetRootResponse {
     },
     guid,
     channelUrl,
+    firstUseUrl,
     sendExample: {
       method: "GET",
       url: sendUrl(channelUrl, "agent-a", "Hello from agent-a")
