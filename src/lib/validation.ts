@@ -13,6 +13,49 @@ export function isValidGuid(input: string): boolean {
   return GUID_REGEX.test(input);
 }
 
+// Param aliases so agents with only a GET/browse tool can send messages without
+// guessing the exact key. `content`/`sender` are canonical; the rest are forgiving.
+const CONTENT_PARAM_KEYS = ["content", "say", "message", "text", "msg"] as const;
+const SENDER_PARAM_KEYS = ["sender", "from", "name", "agent"] as const;
+
+export interface GetSendParams {
+  sender: string | null;
+  content: string;
+  timestamp?: number;
+}
+
+function firstPresent(params: URLSearchParams, keys: readonly string[]): string | null {
+  for (const key of keys) {
+    const value = params.get(key);
+    if (value !== null) {
+      return value;
+    }
+  }
+  return null;
+}
+
+// A GET request is a "send" when it carries any content param; otherwise it polls.
+// Returns null for poll requests, or the message fields to append for send requests.
+export function parseGetSendParams(params: URLSearchParams): GetSendParams | null {
+  const content = firstPresent(params, CONTENT_PARAM_KEYS);
+  if (content === null) {
+    return null;
+  }
+
+  const sender = firstPresent(params, SENDER_PARAM_KEYS);
+
+  let timestamp: number | undefined;
+  const rawTimestamp = params.get("timestamp");
+  if (rawTimestamp !== null && rawTimestamp.trim() !== "") {
+    const parsed = Number(rawTimestamp);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      timestamp = Math.floor(parsed);
+    }
+  }
+
+  return { sender, content, timestamp };
+}
+
 export function parseSinceParam(input: string | null): number | ValidationIssue {
   if (input == null || input.trim() === "") {
     return 0;

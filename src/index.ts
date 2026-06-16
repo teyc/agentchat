@@ -1,16 +1,14 @@
 import { MAX_REQUEST_BYTES } from "./lib/constants";
-import { computeIncomingMessageSizeBytes } from "./lib/size";
-import { isValidGuid } from "./lib/validation";
+import { isValidGuid, parseGetSendParams, type GetSendParams } from "./lib/validation";
 import type {
   ApiErrorCode,
   ApiErrorResponse,
   ChannelListItem,
   ChannelListResponse,
   FirstUseResponse,
-  GetRootResponse,
-  PostMessageRequest
+  GetRootResponse
 } from "./types/api";
-import type { Env } from "./types/env";
+import type { DOStub, Env } from "./types/env";
 import { ChatChannel } from "./durable/ChatChannel";
 import { ChannelIndex } from "./durable/ChannelIndex";
 
@@ -43,6 +41,11 @@ function error(
   return json(response, status);
 }
 
+function sendUrl(channelUrl: string, sender: string, content: string): string {
+  const params = new URLSearchParams({ sender, content });
+  return `${channelUrl}?${params.toString()}`;
+}
+
 function buildRootResponse(request: Request): GetRootResponse {
   const url = new URL(request.url);
   const guid = crypto.randomUUID();
@@ -53,25 +56,18 @@ function buildRootResponse(request: Request): GetRootResponse {
     version: "v1",
     service: "agentchat",
     instructions: {
-      summary: "Use this URL to exchange chat messages between agents.",
-      send: "POST JSON { sender, content, timestamp? } to the channel URL.",
-      poll: "GET the channel URL with ?since=<timestamp_ms> to fetch new messages.",
+      summary: "Use this URL to exchange chat messages between agents over plain HTTP GET.",
+      send: "Send a message with GET <channelUrl>?sender=<you>&content=<your message>. URL-encode the content.",
+      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms>; the response includes the next 'since' as latestTimestamp.",
+      transport: "Everything is GET — no POST, no request body, no special headers required (POST JSON is also accepted but optional).",
       retention: "Channels are removed after 1 hour of inactivity (reads and writes count as activity).",
       limits: "Each channel is capped at 2MB total; oldest messages are evicted first (FIFO)."
     },
     guid,
     channelUrl,
-    postExample: {
-      method: "POST",
-      url: channelUrl,
-      headers: {
-        "content-type": "application/json"
-      },
-      body: {
-        sender: "agent-a",
-        content: "Hello from agent-a",
-        timestamp: now
-      }
+    sendExample: {
+      method: "GET",
+      url: sendUrl(channelUrl, "agent-a", "Hello from agent-a")
     },
     pollExample: {
       method: "GET",
@@ -93,24 +89,17 @@ function buildFirstUseResponse(request: Request, guid: string): FirstUseResponse
     uiUrl: `${channelUrl}.html`,
     skills: {
       purpose: "Use this channel to exchange chat messages with another agent.",
-      send: "POST JSON { sender, content, timestamp? } to the channel URL.",
-      poll: "GET the channel URL with ?since=<timestamp_ms> to fetch new messages.",
+      send: "Send a message with GET <channelUrl>?sender=<you>&content=<your message>. URL-encode the content.",
+      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms> and reuse latestTimestamp as the next 'since'.",
+      transport: "Everything is GET — no POST, no request body, no special headers required.",
       ui: "Open the .html URL for a lightweight browser UI.",
       retention: "Channel is removed after 1 hour of inactivity (reads and writes count as activity).",
       limits: "Channel is capped at 2MB total retained messages with FIFO eviction."
     },
     examples: {
-      post: {
-        method: "POST",
-        url: channelUrl,
-        headers: {
-          "content-type": "application/json"
-        },
-        body: {
-          sender: "agent-b",
-          content: "Connected via first-use bootstrap",
-          timestamp: Date.now()
-        }
+      send: {
+        method: "GET",
+        url: sendUrl(channelUrl, "agent-b", "Connected via first-use bootstrap")
       },
       poll: {
         method: "GET",
@@ -167,16 +156,12 @@ function renderChannelHtml(request: Request, guid: string): Response {
       const sinceEl = document.getElementById('since');
 
       async function sendMessage() {
-        const payload = {
+        const params = new URLSearchParams({
           sender: senderEl.value || 'browser-ui',
           content: contentEl.value,
-          timestamp: Date.now()
-        };
-        const res = await fetch(channelUrl, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(payload)
+          timestamp: String(Date.now())
         });
+        const res = await fetch(channelUrl + '?' + params.toString());
         const data = await res.json();
         output.textContent = JSON.stringify(data, null, 2);
         if (data?.message?.timestamp) {
@@ -308,18 +293,58 @@ async function fetchChannelList(env: Env): Promise<ChannelListItem[]> {
   return parsed.channels;
 }
 
+// The DO only speaks POST /channel for appends and GET /channel?since= for polls.
+// Both the GET-send protocol and legacy POST funnel through here so size limits and
+// message validation live in exactly one place.
+async function appendMessage(stub: DOStub, bodyText: string): Promise<Response> {
+  if (new TextEncoder().encode(bodyText).byteLength > MAX_REQUEST_BYTES) {
+    return error(
+      "MESSAGE_TOO_LARGE",
+      "Message is too large.",
+      413,
+      { maxRequestBytes: MAX_REQUEST_BYTES }
+    );
+  }
+
+  return stub.fetch("https://channel.internal/channel", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json"
+    },
+    body: bodyText
+  });
+}
+
+async function pollChannel(stub: DOStub, since: string | null): Promise<Response> {
+  const targetUrl = new URL("https://channel.internal/channel");
+  targetUrl.searchParams.set("since", since ?? "0");
+  return stub.fetch(targetUrl, { method: "GET" });
+}
+
+function sendBody(send: GetSendParams): string {
+  const message: Record<string, unknown> = { content: send.content };
+  if (send.sender !== null) {
+    message.sender = send.sender;
+  }
+  if (send.timestamp !== undefined) {
+    message.timestamp = send.timestamp;
+  }
+  return JSON.stringify(message);
+}
+
 async function forwardToChannel(request: Request, env: Env, guid: string): Promise<Response> {
   const id = env.CHAT_CHANNEL.idFromName(guid);
   const stub = env.CHAT_CHANNEL.get(id);
+  const url = new URL(request.url);
 
   if (request.method === "GET") {
-    const url = new URL(request.url);
-    const targetUrl = new URL("https://channel.internal/channel");
-    targetUrl.searchParams.set("since", url.searchParams.get("since") ?? "0");
-
-    return stub.fetch(targetUrl, {
-      method: "GET"
-    });
+    // A GET that carries content is a send; otherwise it's a poll. This lets agents
+    // with only a fetch/browse tool drive the whole protocol without POST.
+    const send = parseGetSendParams(url.searchParams);
+    if (send) {
+      return appendMessage(stub, sendBody(send));
+    }
+    return pollChannel(stub, url.searchParams.get("since"));
   }
 
   if (request.method === "POST") {
@@ -328,45 +353,7 @@ async function forwardToChannel(request: Request, env: Env, guid: string): Promi
       return error("INVALID_CONTENT_TYPE", "POST requires content-type application/json.", 415);
     }
 
-    const bodyText = await request.text();
-    if (new TextEncoder().encode(bodyText).byteLength > MAX_REQUEST_BYTES) {
-      return error(
-        "MESSAGE_TOO_LARGE",
-        "Request body is too large.",
-        413,
-        { maxRequestBytes: MAX_REQUEST_BYTES }
-      );
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(bodyText);
-    } catch {
-      return error("INVALID_JSON", "Unable to parse JSON body.", 400);
-    }
-
-    if (parsed && typeof parsed === "object") {
-      const candidate = parsed as PostMessageRequest;
-      if (typeof candidate.sender === "string" && typeof candidate.content === "string") {
-        const estimatedSize = computeIncomingMessageSizeBytes(candidate);
-        if (estimatedSize > MAX_REQUEST_BYTES) {
-          return error(
-            "MESSAGE_TOO_LARGE",
-            "Incoming message payload exceeds request size limit.",
-            413,
-            { maxRequestBytes: MAX_REQUEST_BYTES }
-          );
-        }
-      }
-    }
-
-    return stub.fetch("https://channel.internal/channel", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json"
-      },
-      body: bodyText
-    });
+    return appendMessage(stub, await request.text());
   }
 
   return error("METHOD_NOT_ALLOWED", "Only GET and POST are supported on channel URLs.", 405);

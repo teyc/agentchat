@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { isValidGuid, parseSinceParam, validatePostBody } from "../src/lib/validation";
+import {
+  isValidGuid,
+  parseGetSendParams,
+  parseSinceParam,
+  validatePostBody
+} from "../src/lib/validation";
 
 describe("validation", () => {
   test("validates GUIDs", () => {
@@ -27,5 +32,30 @@ describe("validation", () => {
     if ("code" in bad) {
       expect(bad.code).toBe("INVALID_SENDER");
     }
+  });
+
+  test("treats a GET without content as a poll", () => {
+    expect(parseGetSendParams(new URLSearchParams())).toBeNull();
+    expect(parseGetSendParams(new URLSearchParams("since=123"))).toBeNull();
+  });
+
+  test("parses a GET send with canonical params", () => {
+    const send = parseGetSendParams(
+      new URLSearchParams("sender=agent-a&content=hello&timestamp=42")
+    );
+    expect(send).toEqual({ sender: "agent-a", content: "hello", timestamp: 42 });
+  });
+
+  test("accepts param aliases and omits a missing sender", () => {
+    const send = parseGetSendParams(new URLSearchParams("from=agent-b&say=hi"));
+    expect(send).toEqual({ sender: "agent-b", content: "hi", timestamp: undefined });
+
+    const noSender = parseGetSendParams(new URLSearchParams("message=anonymous+ping"));
+    expect(noSender).toEqual({ sender: null, content: "anonymous ping", timestamp: undefined });
+  });
+
+  test("ignores an invalid timestamp so the channel defaults to now", () => {
+    const send = parseGetSendParams(new URLSearchParams("content=hi&timestamp=not-a-number"));
+    expect(send?.timestamp).toBeUndefined();
   });
 });

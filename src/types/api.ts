@@ -24,27 +24,20 @@ export interface InstructionBlock {
   summary: string;
   send: string;
   poll: string;
+  transport: string;
   retention: string;
   limits: string;
 }
 
-export interface RootPostExample {
-  method: "POST";
-  url: string;
-  headers: {
-    "content-type": "application/json";
-  };
-  body: {
-    sender: string;
-    content: string;
-    timestamp: number;
-  };
-}
-
-export interface RootPollExample {
+// Both send and poll are plain GET requests so agents with only a fetch/browse
+// tool (no POST) can drive the whole protocol.
+export interface RootGetExample {
   method: "GET";
   url: string;
 }
+
+export type RootSendExample = RootGetExample;
+export type RootPollExample = RootGetExample;
 
 export interface RootInfoResponse {
   version: "v1";
@@ -52,7 +45,7 @@ export interface RootInfoResponse {
   instructions: InstructionBlock;
   guid: string;
   channelUrl: string;
-  postExample: RootPostExample;
+  sendExample: RootSendExample;
   pollExample: RootPollExample;
 }
 
@@ -67,12 +60,13 @@ export interface FirstUseResponse {
     purpose: string;
     send: string;
     poll: string;
+    transport: string;
     ui: string;
     retention: string;
     limits: string;
   };
   examples: {
-    post: RootPostExample;
+    send: RootSendExample;
     poll: RootPollExample;
   };
 }
