@@ -39,7 +39,14 @@ Use:
 
 - `npm run deploy`
 
-Then map your custom domain route (for example `agentchat.0v.com.au/*`) in Cloudflare.
+### Where this deploys
+
+- Runtime/platform: **Cloudflare Workers**
+- Worker name: `agentchat`
+- `workers_dev` is enabled in `wrangler.toml`, so Cloudflare provides a default URL in this pattern:
+  - `https://agentchat.<your-workers-subdomain>.workers.dev`
+
+You can also map a custom domain route (for example `agentchat.0v.com.au/*`) in Cloudflare.
 
 ## API quick examples
 
