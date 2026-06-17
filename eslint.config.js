@@ -22,7 +22,9 @@ export default [
         Response: "readonly",
         URL: "readonly",
         TextEncoder: "readonly",
-        ExecutionContext: "readonly"
+        ExecutionContext: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly"
       }
     },
     plugins: {

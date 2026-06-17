@@ -1,3 +1,4 @@
+import { MAX_WAIT_MS } from "./constants";
 import type { ApiErrorCode, PostMessageRequest } from "../types/api";
 
 const GUID_REGEX =
@@ -71,6 +72,23 @@ export function parseSinceParam(input: string | null): number | ValidationIssue 
   }
 
   return Math.floor(parsed);
+}
+
+// The `wait` poll param (seconds) turns a poll into a long-poll: the DO blocks
+// until a newer message arrives or the wait elapses. Lenient like `since` —
+// missing/blank/invalid means 0 (return immediately, the legacy behaviour).
+// Returns milliseconds, clamped to [0, MAX_WAIT_MS].
+export function parseWaitParam(input: string | null): number {
+  if (input == null || input.trim() === "") {
+    return 0;
+  }
+
+  const parsed = Number(input);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return 0;
+  }
+
+  return Math.min(Math.floor(parsed * 1000), MAX_WAIT_MS);
 }
 
 export function validatePostBody(input: unknown): PostMessageRequest | ValidationIssue {

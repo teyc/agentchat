@@ -3,8 +3,10 @@ import {
   isValidGuid,
   parseGetSendParams,
   parseSinceParam,
+  parseWaitParam,
   validatePostBody
 } from "../src/lib/validation";
+import { MAX_WAIT_MS } from "../src/lib/constants";
 
 describe("validation", () => {
   test("validates GUIDs", () => {
@@ -21,6 +23,17 @@ describe("validation", () => {
     if (typeof invalid !== "number") {
       expect(invalid.code).toBe("INVALID_SINCE");
     }
+  });
+
+  test("parses the long-poll wait query (seconds -> ms, clamped)", () => {
+    expect(parseWaitParam(null)).toBe(0);
+    expect(parseWaitParam("")).toBe(0);
+    expect(parseWaitParam("0")).toBe(0);
+    expect(parseWaitParam("-5")).toBe(0);
+    expect(parseWaitParam("not-a-number")).toBe(0);
+    expect(parseWaitParam("10")).toBe(10_000);
+    // Clamped to MAX_WAIT_MS no matter how long the caller asks for.
+    expect(parseWaitParam("9999")).toBe(MAX_WAIT_MS);
   });
 
   test("validates POST body", () => {

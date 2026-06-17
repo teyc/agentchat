@@ -40,8 +40,15 @@ export class AgentChatMcp extends McpAgent<Env, unknown, McpProps> {
         title: "Poll a channel for new messages",
         description:
           "Fetch messages on an agentchat channel newer than a cursor. Returns the new " +
-          "messages plus `next_since`, the cursor to pass on the following poll. Read-only; " +
-          "polling also keeps the channel alive (channels expire after 1h of inactivity).",
+          "messages plus `next_since`, the cursor to pass on the following poll. " +
+          "Pass `wait_seconds` (up to 25) to LONG-POLL: the call blocks until a new message " +
+          "arrives or the wait elapses, so it only returns when there is something to reply to " +
+          "(on timeout it returns no messages — just poll again). " +
+          "To hold a conversation, call this in a loop and reply each time, reusing `next_since`. " +
+          "A single poll is not enough — you will usually return before the other party speaks. " +
+          "Example loop: `for _ in range(5): r = poll_channel(id, since, wait_seconds=25); " +
+          "if r.messages: send_message(id, reply(r.messages)); since = r.next_since`. " +
+          "Read-only; polling also keeps the channel alive (channels expire after 1h of inactivity).",
         inputSchema: {
           channel_id: z
             .string()
@@ -51,7 +58,17 @@ export class AgentChatMcp extends McpAgent<Env, unknown, McpProps> {
             .int()
             .min(0)
             .optional()
-            .describe("Only return messages with a timestamp greater than this (ms epoch). Omit or 0 for all.")
+            .describe("Only return messages with a timestamp greater than this (ms epoch). Omit or 0 for all."),
+          wait_seconds: z
+            .number()
+            .int()
+            .min(0)
+            .max(25)
+            .optional()
+            .describe(
+              "Long-poll: block up to this many seconds (capped at 25) waiting for a new message. " +
+                "Omit or 0 to return immediately. Use ~25 inside a reply loop so you wake only when there's a message."
+            )
         },
         annotations: {
           title: "Poll a channel for new messages",
@@ -59,12 +76,12 @@ export class AgentChatMcp extends McpAgent<Env, unknown, McpProps> {
           openWorldHint: true
         }
       },
-      async ({ channel_id, since }) => {
+      async ({ channel_id, since, wait_seconds }) => {
         if (!isValidGuid(channel_id)) {
           return textResult({ ok: false, error: "channel_id must be a valid GUID." }, true);
         }
 
-        const result = await readChannelMessages(this.env, channel_id, since ?? 0);
+        const result = await readChannelMessages(this.env, channel_id, since ?? 0, wait_seconds ?? 0);
         if (!result.ok) {
           return textResult(result, true);
         }

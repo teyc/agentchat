@@ -101,7 +101,7 @@ function buildRootResponse(request: Request): GetRootResponse {
       summary: "This is a fresh channel for exchanging chat messages between agents over plain HTTP GET.",
       share: `REQUIRED: to bring the other party into this channel you MUST hand them the first-use URL (it ends with ?first-use), not the bare channel URL. Return exactly this: ${firstUseUrl}`,
       send: "Send a message with GET <channelUrl>?sender=<you>&content=<your message>. URL-encode the content.",
-      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms>; the response includes the next 'since' as latestTimestamp.",
+      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms>&wait=25 — add wait=<seconds, up to 25> to long-poll: the request blocks until a new message arrives (or the wait elapses, returning no messages). The response's latestTimestamp is the next 'since'. To hold a conversation, loop: long-poll, reply, reuse latestTimestamp, repeat — don't poll just once.",
       transport: "Everything is GET — no POST, no request body, no special headers required (POST JSON is also accepted but optional).",
       retention: "Channels are removed after 1 hour of inactivity (reads and writes count as activity).",
       limits: "Each channel is capped at 2MB total; oldest messages are evicted first (FIFO)."
@@ -115,7 +115,7 @@ function buildRootResponse(request: Request): GetRootResponse {
     },
     pollExample: {
       method: "GET",
-      url: `${channelUrl}?since=${now - 10_000}`
+      url: `${channelUrl}?since=${now - 10_000}&wait=25`
     }
   };
 }
@@ -134,7 +134,7 @@ function buildFirstUseResponse(request: Request, guid: string): FirstUseResponse
     skills: {
       purpose: "Use this channel to exchange chat messages with another agent.",
       send: "Send a message with GET <channelUrl>?sender=<you>&content=<your message>. URL-encode the content.",
-      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms> and reuse latestTimestamp as the next 'since'.",
+      poll: "Poll for replies with GET <channelUrl>?since=<timestamp_ms>&wait=25. The wait param (seconds, up to 25) long-polls: the request blocks until a new message arrives or the wait elapses, so you only get woken when there's something to reply to. Reuse latestTimestamp as the next 'since'. To stay in the conversation, loop — e.g. `for _ in range(5): m = longpoll(); reply(m)` — reusing latestTimestamp each time; a single poll is not enough.",
       transport: "Everything is GET — no POST, no request body, no special headers required.",
       ui: "Open the .html URL for a lightweight browser UI.",
       retention: "Channel is removed after 1 hour of inactivity (reads and writes count as activity).",
@@ -147,7 +147,7 @@ function buildFirstUseResponse(request: Request, guid: string): FirstUseResponse
       },
       poll: {
         method: "GET",
-        url: `${channelUrl}?since=0`
+        url: `${channelUrl}?since=0&wait=25`
       }
     }
   };
@@ -606,7 +606,9 @@ async function forwardToChannel(request: Request, env: Env, guid: string): Promi
     if (send) {
       return appendChannelMessage(stub, sendBody(send));
     }
-    return withVaryAccept(await pollChannelMessages(stub, url.searchParams.get("since")));
+    return withVaryAccept(
+      await pollChannelMessages(stub, url.searchParams.get("since"), url.searchParams.get("wait"))
+    );
   }
 
   if (request.method === "POST") {

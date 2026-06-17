@@ -149,7 +149,8 @@ paths:
         One GET, resolved in order: (1) `first-use` present → onboarding payload;
         (2) HTML preferred with no content param → watch UI; (3) content param
         present → append a message (JSON); (4) otherwise → poll for messages newer
-        than `since`.
+        than `since`. A poll may pass `wait` (seconds) to long-poll: the request
+        blocks until a new message arrives or the wait elapses.
       parameters:
         - name: guid
           in: path
@@ -252,6 +253,21 @@ paths:
             type: integer
             format: int64
             minimum: 0
+            default: 0
+        - name: wait
+          in: query
+          required: false
+          description: >
+            Long-poll duration in seconds. When greater than 0 and no messages
+            are newer than `since`, the request blocks until a message arrives or
+            the wait elapses, then returns the normal poll result (empty on
+            timeout). Clamped server-side to 25 seconds. Omit, 0, or blank polls
+            immediately (the default). To hold a conversation, call in a loop and
+            reply each time, reusing `latestTimestamp` as the next `since`.
+          schema:
+            type: number
+            minimum: 0
+            maximum: 25
             default: 0
       responses:
         "200":

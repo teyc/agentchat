@@ -1,7 +1,7 @@
-import { INACTIVITY_TTL_MS, MAX_CHANNEL_BYTES } from "../lib/constants";
+import { INACTIVITY_TTL_MS, MAX_CHANNEL_BYTES, MAX_WAIT_MS } from "../lib/constants";
 import { appendMessageWithFifoEviction } from "../lib/channel-state";
 import { computeStoredMessageSizeBytes } from "../lib/size";
-import { parseSinceParam, validatePostBody } from "../lib/validation";
+import { parseSinceParam, parseWaitParam, validatePostBody } from "../lib/validation";
 import type {
   ApiErrorCode,
   ApiErrorResponse,
@@ -22,6 +22,13 @@ interface ChannelState {
 export class ChatChannel {
   private stateKey = "channel-state";
   private state: DOState;
+
+  // Long-poll waiters. A poll that finds nothing newer than `since` and asked to
+  // wait parks a resolver here instead of returning empty; handlePost wakes them
+  // all when a message lands. In-memory is correct: a single DO instance handles
+  // all traffic for a GUID, and the parked HTTP request keeps that instance
+  // alive. If the instance is evicted the request fails and the client re-polls.
+  private waiters = new Set<() => void>();
 
   constructor(ctx: DOState, env: Env) {
     this.state = ctx;
@@ -67,7 +74,8 @@ export class ChatChannel {
           return this.error(sinceResult.code, sinceResult.message, 400, sinceResult.details ?? null);
         }
 
-        return this.handleGet(sinceResult);
+        const waitMs = parseWaitParam(url.searchParams.get("wait"));
+        return this.handleGet(sinceResult, waitMs);
       }
 
       return this.error("METHOD_NOT_ALLOWED", "Only GET and POST are supported.", 405);
@@ -132,6 +140,9 @@ export class ChatChannel {
     existing.lastActivityAt = now;
     await this.writeState(existing);
 
+    // Wake any parked long-polls so they re-read and return this new message.
+    this.wakeWaiters();
+
     const response: PostMessageResponse = {
       ok: true,
       channelId: this.state.id.toString(),
@@ -147,11 +158,70 @@ export class ChatChannel {
     return this.json(response, 201);
   }
 
-  private async handleGet(since: number): Promise<Response> {
-    const current = await this.readState();
+  private async handleGet(since: number, waitMs: number): Promise<Response> {
+    // Mark activity on arrival, not on return: a 25s long-poll shouldn't be
+    // counted as 25s of liveness only at the end, and parking the waiter must
+    // not let the channel look idle mid-wait.
+    await this.touchActivity();
 
+    // Immediate read. If there's anything newer than `since` (or the caller
+    // didn't ask to wait), answer right away — the legacy fast path.
+    let current = await this.readState();
+    let messages = current?.messages.filter((msg) => msg.timestamp > since) ?? [];
+
+    if (messages.length === 0 && waitMs > 0) {
+      // Long-poll: park until handlePost wakes us or the wait elapses, then
+      // re-read once. Either way we fall through to build the normal response;
+      // on timeout that's simply an empty poll result.
+      await this.waitForMessage(Math.min(waitMs, MAX_WAIT_MS));
+      current = await this.readState();
+      messages = current?.messages.filter((msg) => msg.timestamp > since) ?? [];
+    }
+
+    return this.json(this.buildPollResponse(since, current, messages), 200);
+  }
+
+  // Resolve when a message is appended or the timeout fires, whichever first.
+  // Always cleans the waiter out of the set so a fired timer can't later wake a
+  // request that already returned.
+  private waitForMessage(waitMs: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        this.waiters.delete(wake);
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.waiters.delete(wake);
+        resolve();
+      }, waitMs);
+      this.waiters.add(wake);
+    });
+  }
+
+  private wakeWaiters(): void {
+    // Snapshot first: each wake() mutates the set as it runs.
+    for (const wake of [...this.waiters]) {
+      wake();
+    }
+  }
+
+  private async touchActivity(): Promise<void> {
+    const current = await this.readState();
     if (!current) {
-      const empty: PollMessagesResponse = {
+      return;
+    }
+    current.lastActivityAt = Date.now();
+    await this.writeState(current);
+  }
+
+  private buildPollResponse(
+    since: number,
+    current: ChannelState | null,
+    messages: StoredMessage[]
+  ): PollMessagesResponse {
+    if (!current) {
+      return {
         ok: true,
         channelId: this.state.id.toString(),
         since,
@@ -163,19 +233,14 @@ export class ChatChannel {
           lastActivityAt: Date.now()
         }
       };
-      return this.json(empty, 200);
     }
 
-    current.lastActivityAt = Date.now();
-    await this.writeState(current);
-
-    const messages = current.messages.filter((msg) => msg.timestamp > since);
     const latestTimestamp =
       current.messages.length === 0
         ? 0
         : current.messages[current.messages.length - 1].timestamp;
 
-    const response: PollMessagesResponse = {
+    return {
       ok: true,
       channelId: this.state.id.toString(),
       since,
@@ -187,8 +252,6 @@ export class ChatChannel {
         lastActivityAt: current.lastActivityAt
       }
     };
-
-    return this.json(response, 200);
   }
 
   private async readState(): Promise<ChannelState | null> {

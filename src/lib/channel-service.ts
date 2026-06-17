@@ -7,8 +7,9 @@ import type {
 import type { DOStub, Env } from "../types/env";
 
 // The ChatChannel Durable Object only speaks two internal routes:
-//   POST /channel            -> append a message (with FIFO eviction + 2MB cap)
-//   GET  /channel?since=...   -> poll messages newer than `since`
+//   POST /channel                     -> append a message (FIFO eviction + 2MB cap)
+//   GET  /channel?since=...&wait=...   -> poll messages newer than `since`;
+//                                         `wait` (seconds) long-polls (blocks)
 // Every caller — the HTTP channel API in index.ts and the MCP tools — funnels
 // through the helpers below so there is exactly ONE storage path. Do not talk to
 // env.CHAT_CHANNEL anywhere else.
@@ -50,9 +51,18 @@ export async function appendChannelMessage(stub: DOStub, bodyText: string): Prom
 }
 
 // Single source of truth for reads: poll the DO for messages newer than `since`.
-export async function pollChannelMessages(stub: DOStub, since: string | null): Promise<Response> {
+// When `wait` (seconds, as a string) is given the DO long-polls — it blocks until
+// a newer message arrives or the wait elapses (clamped server-side).
+export async function pollChannelMessages(
+  stub: DOStub,
+  since: string | null,
+  wait: string | null = null
+): Promise<Response> {
   const target = new URL(CHANNEL_DO_URL);
   target.searchParams.set("since", since ?? "0");
+  if (wait !== null) {
+    target.searchParams.set("wait", wait);
+  }
   return stub.fetch(target, { method: "GET" });
 }
 
@@ -96,9 +106,11 @@ export async function sendChannelMessage(
 export async function readChannelMessages(
   env: Env,
   guid: string,
-  since: number
+  since: number,
+  waitSeconds = 0
 ): Promise<PollMessagesResponse | ApiErrorResponse> {
   const stub = getChannelStub(env, guid);
-  const response = await pollChannelMessages(stub, String(since));
+  const wait = waitSeconds > 0 ? String(waitSeconds) : null;
+  const response = await pollChannelMessages(stub, String(since), wait);
   return (await response.json()) as PollMessagesResponse | ApiErrorResponse;
 }
