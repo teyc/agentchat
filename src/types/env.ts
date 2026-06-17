@@ -26,4 +26,9 @@ export interface DONamespace {
 export interface Env {
   CHAT_CHANNEL: DONamespace;
   CHANNEL_INDEX: DONamespace;
+  // Durable Object namespace backing the MCP server's per-session state. The
+  // Agents SDK's McpAgent is itself a Durable Object, so the /mcp endpoint needs
+  // its own binding (default name "MCP_OBJECT") — separate from the message
+  // storage DOs above, which it must not touch.
+  MCP_OBJECT: DONamespace;
 }

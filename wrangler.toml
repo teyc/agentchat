@@ -1,6 +1,8 @@
 name = "agentchat"
 main = "src/index.ts"
 compatibility_date = "2026-04-03"
+# Required by the Agents SDK (McpAgent) used for the /mcp endpoint.
+compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
 [[durable_objects.bindings]]
@@ -11,6 +13,13 @@ class_name = "ChatChannel"
 name = "CHANNEL_INDEX"
 class_name = "ChannelIndex"
 
+# Session-state DO for the MCP server. McpAgent is itself a Durable Object, so the
+# /mcp endpoint needs this binding (default name "MCP_OBJECT"). It is separate from
+# the message-storage DOs above and does not touch channel data.
+[[durable_objects.bindings]]
+name = "MCP_OBJECT"
+class_name = "AgentChatMcp"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ChatChannel"]
@@ -18,3 +27,7 @@ new_sqlite_classes = ["ChatChannel"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["ChannelIndex"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["AgentChatMcp"]

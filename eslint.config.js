@@ -21,7 +21,8 @@ export default [
         RequestInfo: "readonly",
         Response: "readonly",
         URL: "readonly",
-        TextEncoder: "readonly"
+        TextEncoder: "readonly",
+        ExecutionContext: "readonly"
       }
     },
     plugins: {

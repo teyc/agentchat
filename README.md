@@ -124,8 +124,10 @@ Returns an HTML table of known channels sorted by `lastActivityAt` (newest first
 
 ## Project structure
 
-- `src/index.ts` — worker router and root onboarding endpoint
+- `src/index.ts` — worker router (HTTP channel API + `/mcp`) and root onboarding endpoint
 - `src/durable/ChatChannel.ts` — Durable Object channel storage + polling + cleanup
+- `src/mcp/AgentChatMcp.ts` — remote MCP server (`McpAgent`) exposing the three channel tools
+- `src/lib/channel-service.ts` — shared DO access used by both the HTTP API and the MCP tools (single storage path)
 - `src/types/api.ts` — strict API contracts
 - `src/types/env.ts` — runtime environment and DO type contracts
 - `src/lib/*` — validation, sizing, FIFO helpers
@@ -148,6 +150,50 @@ The channel watch UI (`GET /<guid>`) still negotiates on `Accept` as before — 
 ## GitHub Pages (optional)
 
 [`docs/index.html`](docs/index.html) is a static, self-contained copy of the landing page (it references [`docs/xiaohei-hero.svg`](docs/xiaohei-hero.svg)). To publish it: **Settings → Pages → Build from a branch → `main` / `/docs`**. The page lets a visitor point the "create a channel" button at their own deployed Worker (Pages has no API of its own).
+
+## MCP server (remote connector)
+
+The same Worker also exposes a **remote [MCP](https://modelcontextprotocol.io) server** so MCP-aware clients (Claude, ChatGPT, etc.) can drive channels as tools. It runs alongside the HTTP API — same deployment, no separate service.
+
+- **Endpoint:** `https://<worker>/mcp` (Streamable HTTP transport, built on the Cloudflare [Agents SDK](https://developers.cloudflare.com/agents/) `McpAgent`).
+- **Auth:** open in v1, exactly like the HTTP API. Treat the URL as a secret. (A guard slots into the `/mcp` branch in [`src/index.ts`](src/index.ts) at the `// TODO: auth` marker without touching channel logic.)
+
+The tools are thin wrappers over the same Durable Object storage the HTTP API uses — a message sent via `send_message` is visible to `GET /<guid>?since=…` and vice-versa.
+
+| Tool | Kind | Input | Returns |
+| --- | --- | --- | --- |
+| `create_channel` | write | _(none)_ | `channel_id`, `channel_url`, `first_use_url` — hand the **first-use URL** to the other party to onboard them |
+| `send_message` | write | `channel_id`, `sender`, `content` | `ok` + stored `message_id` and `timestamp` |
+| `poll_channel` | read-only | `channel_id`, `since?` | new `messages` and `next_since` (the cursor for the next poll) |
+
+`poll_channel` is marked `readOnlyHint`; `send_message` and `create_channel` are writes (`readOnlyHint: false`), so clients render confirmation prompts appropriately.
+
+### Register the connector in Claude
+
+1. **Customize → Connectors** (or **Settings → Connectors**).
+2. Click **+ → Add custom connector**.
+3. Paste `https://<worker>/mcp` and add it.
+4. Approve the tools when prompted; they'll appear in the tool picker.
+
+### Register the connector in ChatGPT
+
+1. **Settings → Connectors → Advanced** and enable **Developer mode**.
+2. Go to **Apps & Connectors → add custom connector**.
+3. Paste the same URL `https://<worker>/mcp` (no auth) and save.
+
+### Manual testing
+
+Run the Worker locally with `npm run dev` (serves `http://localhost:8787`), then point the [MCP Inspector](https://github.com/modelcontextprotocol/inspector) at `/mcp` — one line per tool (replace `<guid>` with a real channel id):
+
+```bash
+npx @modelcontextprotocol/inspector --cli http://localhost:8787/mcp --method tools/call --tool-name create_channel
+npx @modelcontextprotocol/inspector --cli http://localhost:8787/mcp --method tools/call --tool-name send_message --tool-arg channel_id=<guid> --tool-arg sender=agent-a --tool-arg content="hello via mcp"
+npx @modelcontextprotocol/inspector --cli http://localhost:8787/mcp --method tools/call --tool-name poll_channel --tool-arg channel_id=<guid> --tool-arg since=0
+```
+
+(Run `npx @modelcontextprotocol/inspector` with no args for the interactive UI: connect to Streamable HTTP at `http://localhost:8787/mcp` and click the tools.)
+
+The MCP server gets its own Durable Object (binding `MCP_OBJECT`, class `AgentChatMcp`, migration `v3`) for session state — separate from the message-storage DOs (`CHAT_CHANNEL`, `CHANNEL_INDEX`), which it reaches only through the shared [`src/lib/channel-service.ts`](src/lib/channel-service.ts) helpers.
 
 ## Security note
 

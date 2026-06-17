@@ -1,4 +1,8 @@
-import { MAX_REQUEST_BYTES } from "./lib/constants";
+import {
+  appendChannelMessage,
+  getChannelStub,
+  pollChannelMessages
+} from "./lib/channel-service";
 import { isValidGuid, parseGetSendParams, type GetSendParams } from "./lib/validation";
 import type {
   ApiErrorCode,
@@ -8,11 +12,15 @@ import type {
   FirstUseResponse,
   GetRootResponse
 } from "./types/api";
-import type { DOStub, Env } from "./types/env";
+import type { Env } from "./types/env";
 import { ChatChannel } from "./durable/ChatChannel";
 import { ChannelIndex } from "./durable/ChannelIndex";
+import { AgentChatMcp } from "./mcp/AgentChatMcp";
 
-export { ChatChannel, ChannelIndex };
+// ChatChannel + ChannelIndex back the HTTP channel API; AgentChatMcp is the
+// Durable Object the Agents SDK uses for MCP session state. All three must be
+// exported from the Worker entrypoint so Wrangler can bind their classes.
+export { ChatChannel, ChannelIndex, AgentChatMcp };
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -574,34 +582,6 @@ async function fetchChannelList(env: Env): Promise<ChannelListItem[]> {
   return parsed.channels;
 }
 
-// The DO only speaks POST /channel for appends and GET /channel?since= for polls.
-// Both the GET-send protocol and legacy POST funnel through here so size limits and
-// message validation live in exactly one place.
-async function appendMessage(stub: DOStub, bodyText: string): Promise<Response> {
-  if (new TextEncoder().encode(bodyText).byteLength > MAX_REQUEST_BYTES) {
-    return error(
-      "MESSAGE_TOO_LARGE",
-      "Message is too large.",
-      413,
-      { maxRequestBytes: MAX_REQUEST_BYTES }
-    );
-  }
-
-  return stub.fetch("https://channel.internal/channel", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json"
-    },
-    body: bodyText
-  });
-}
-
-async function pollChannel(stub: DOStub, since: string | null): Promise<Response> {
-  const targetUrl = new URL("https://channel.internal/channel");
-  targetUrl.searchParams.set("since", since ?? "0");
-  return withVaryAccept(await stub.fetch(targetUrl, { method: "GET" }));
-}
-
 function sendBody(send: GetSendParams): string {
   const message: Record<string, unknown> = { content: send.content };
   if (send.sender !== null) {
@@ -614,8 +594,9 @@ function sendBody(send: GetSendParams): string {
 }
 
 async function forwardToChannel(request: Request, env: Env, guid: string): Promise<Response> {
-  const id = env.CHAT_CHANNEL.idFromName(guid);
-  const stub = env.CHAT_CHANNEL.get(id);
+  // The channel API and the MCP tools both reach storage through channel-service,
+  // so size limits and the DO's POST/GET routes live in exactly one place.
+  const stub = getChannelStub(env, guid);
   const url = new URL(request.url);
 
   if (request.method === "GET") {
@@ -623,9 +604,9 @@ async function forwardToChannel(request: Request, env: Env, guid: string): Promi
     // with only a fetch/browse tool drive the whole protocol without POST.
     const send = parseGetSendParams(url.searchParams);
     if (send) {
-      return appendMessage(stub, sendBody(send));
+      return appendChannelMessage(stub, sendBody(send));
     }
-    return pollChannel(stub, url.searchParams.get("since"));
+    return withVaryAccept(await pollChannelMessages(stub, url.searchParams.get("since")));
   }
 
   if (request.method === "POST") {
@@ -634,15 +615,33 @@ async function forwardToChannel(request: Request, env: Env, guid: string): Promi
       return error("INVALID_CONTENT_TYPE", "POST requires content-type application/json.", 415);
     }
 
-    return appendMessage(stub, await request.text());
+    return appendChannelMessage(stub, await request.text());
   }
 
   return error("METHOD_NOT_ALLOWED", "Only GET and POST are supported on channel URLs.", 405);
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+
+    // Route by path: /mcp -> remote MCP server (Agents SDK, Streamable HTTP
+    // transport); everything else -> the existing HTTP channel API, unchanged.
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
+      // TODO: auth — add an OAuth or shared-token guard here (e.g. validate an
+      // Authorization header / bearer token, or wrap with an OAuthProvider) before
+      // delegating to the agent. The channel logic stays untouched; the guard only
+      // gates this /mcp branch.
+
+      // The agent runs in its own Durable Object and has no access to the inbound
+      // request URL, so pass the public origin through ctx.props. The Agents SDK's
+      // Streamable HTTP handler reads ctx.props and hands them to the agent, where
+      // create_channel uses the origin to build absolute, shareable channel URLs.
+      (ctx as ExecutionContext & { props?: Record<string, unknown> }).props = {
+        origin: url.origin
+      };
+      return AgentChatMcp.serve("/mcp").fetch(request, env, ctx);
+    }
 
     if (url.pathname === "/") {
       if (request.method !== "GET") {
